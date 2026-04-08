@@ -1,0 +1,37 @@
+#hud {
+  position: fixed; top: 0; left: 0; width: 100%; padding: 15px 20px;
+  display: none; justify-content: center; gap: 15px; align-items: flex-start;
+  z-index: 50; background: linear-gradient(180deg, rgba(0,0,0,0.6) 0%, transparent 100%);
+  flex-wrap: wrap;
+}
+#hud.active { display: flex; }
+.player-card {
+  background: rgba(10, 10, 30, 0.92); border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 10px; padding: 8px 14px; backdrop-filter: blur(12px);
+  min-width: 100px; max-width: 160px; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  display: flex; flex-direction: column; min-height: 72px;
+}
+.player-card .name {
+  font-weight: 800; font-size: clamp(12px, 3vw, 16px); margin-bottom: 4px;
+  color: #ffffff !important; text-shadow: 0 0 12px currentColor;
+  letter-spacing: 0.5px; white-space: nowrap;
+}
+.player-card .status { font-size: clamp(10px, 2.5vw, 12px); color: #ffffff !important; opacity: 1; }
+.player-card .score-display { margin-top: 6px; display: flex; gap: 3px; align-items: center; flex-shrink: 0; }
+.score-pip {
+  width: clamp(8px, 2vw, 12px); height: clamp(8px, 2vw, 12px); border-radius: 50%;
+  background: rgba(255, 255, 255, 0.15); border: 1px solid rgba(255, 255, 255, 0.3);
+  transition: all 0.3s ease;
+}
+.score-pip.filled { background: #ffdd44; border-color: #ffaa00; box-shadow: 0 0 8px rgba(255, 221, 68, 0.6); }
+.player-card .powerup-indicator {
+  margin-top: auto; padding: 3px 8px; border-radius: 6px; font-size: 9px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.5px; text-align: center; min-height: 18px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; visibility: hidden;
+}
+.player-card .powerup-indicator.active { visibility: visible; }
+.powerup-speed { background: rgba(72, 219, 251, 0.5); color: #48dbfb !important; }
+.powerup-shield { background: rgba(255, 255, 255, 0.5); color: #ffffff !important; }
+.powerup-giant { background: rgba(255, 107, 107, 0.5); color: #ff6b6b !important; }
+.powerup-knockback { background: rgba(255, 165, 0, 0.5); color: #ffa500 !important; }

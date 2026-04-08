@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Sumo Brawl</title>
+  <link rel="stylesheet" href="/styles/base.css">
+  <link rel="stylesheet" href="/styles/lobby.css">
+  <link rel="stylesheet" href="/styles/hud.css">
+  <link rel="stylesheet" href="/styles/overlays.css">
+  <link rel="stylesheet" href="/styles/mobile.css">
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="ui-overlay">
+    <div id="lobby-screen">
+      <div class="title">SUMO BRAWL</div>
+      <div class="subtitle">Push them off!</div>
+      <div class="lobby-box">
+        <div class="player-slots">
+          <div class="slot empty" id="slot-0">Red - Empty</div>
+          <div class="slot empty" id="slot-1">Green - Empty</div>
+          <div class="slot empty" id="slot-2">Blue - Empty</div>
+          <div class="slot empty" id="slot-3">Yellow - Empty</div>
+        </div>
+        <button class="btn btn-join" id="btn-join">Join Game</button>
+        <button class="btn btn-start" id="btn-start" disabled>Start Game (Min 2)</button>
+        <div class="platform-section" id="platform-section" style="display: none;">
+          <h3>Choose Arena</h3>
+          <div class="platform-grid" id="platform-grid"></div>
+        </div>
+        <div class="platform-section" id="style-section" style="display: none;">
+          <h3>Choose Style</h3>
+          <div class="platform-grid" id="style-grid"></div>
+        </div>
+        <div class="qr-section" id="qr-section" style="display: none;">
+          <p>Scan to join from your phone</p>
+          <div id="qrcode"></div>
+          <div class="server-url" id="server-url"></div>
+        </div>
+      </div>
+    </div>
+    <div id="hud"></div>
+    <div id="countdown"></div>
+    <div id="game-over">
+      <div class="winner-text" id="winner-text"></div>
+      <div class="results-table" id="results-table"></div>
+    </div>
+    <div id="controls-hint">
+      <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> Move &nbsp;|&nbsp; <span class="key">SPACE</span> Dash
+    </div>
+    <div id="mobile-controls">
+      <div id="joystick-zone">
+        <div id="joystick-base"><div id="joystick-thumb"></div></div>
+      </div>
+      <div id="dash-btn">DASH</div>
+    </div>
+    <div id="error-msg"></div>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/socket.io-client@4.7.4/dist/socket.io.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
