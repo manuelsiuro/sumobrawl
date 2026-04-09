@@ -68,7 +68,12 @@ export class InputManager {
   }
 
   _setupDashButton() {
-    document.getElementById('dash-btn')?.addEventListener('touchstart', e => {
+    const btn = document.getElementById('dash-btn');
+    if (!btn) return;
+    // Update label from manifest if available
+    const label = this.client.manifest?.input?.actionLabel || 'DASH';
+    btn.textContent = label;
+    btn.addEventListener('touchstart', e => {
       e.preventDefault();
       if (this.client.state === 'PLAYING') this.client.dash();
     }, { passive: false });

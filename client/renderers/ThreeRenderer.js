@@ -58,6 +58,10 @@ export class ThreeRenderer {
     this.centerCircle = null;
     this.star = null;
 
+    this.gameEntityMeshes = {};
+    this.entityGeometryCache = {};
+    this.baseMeshes = [];
+
     this._animFrame = null;
     this._updateCallback = null;
     this.localPlayerId = null;
@@ -227,6 +231,7 @@ export class ThreeRenderer {
     else if (s === 'diamond') this._buildDiamond(platform);
     else if (s === 'hexagon') this._buildHexagon(platform);
     if (platform.obstacles) this._buildObstacles(platform.obstacles);
+    if (platform.bases) this._buildBases(platform.bases);
   }
 
   _buildObstacles(obstacles) {
@@ -252,6 +257,41 @@ export class ThreeRenderer {
       edge.position.set(obs.x, 2.55, obs.z);
       this.platformGroup.add(edge);
       this.platformMeshes.push(edge);
+    });
+  }
+
+  _buildBases(bases) {
+    this.baseMeshes.forEach(m => { this._disposeMesh(m); this.platformGroup.remove(m); });
+    this.baseMeshes = [];
+    const slots = this.manifest?.players?.slots || [];
+    bases.forEach(base => {
+      const slot = slots[base.slot];
+      const color = new THREE.Color(slot?.color ?? 0xffffff);
+      // Translucent circle on the ground
+      const circleGeo = new THREE.CircleGeometry(base.radius, 32);
+      const circleMat = new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.3,
+        transparent: true, opacity: 0.25, side: THREE.DoubleSide,
+      });
+      const circle = new THREE.Mesh(circleGeo, circleMat);
+      circle.rotation.x = -Math.PI / 2;
+      circle.position.set(base.x, 0.05, base.z);
+      this.platformGroup.add(circle);
+      this.baseMeshes.push(circle);
+      this.platformMeshes.push(circle);
+      // Pulsing ring
+      const ringGeo = new THREE.TorusGeometry(base.radius, 0.15, 8, 32);
+      const ringMat = new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.6,
+        metalness: 0.7, roughness: 0.3,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(base.x, 0.1, base.z);
+      ring.userData.baseEmissive = 0.6;
+      this.platformGroup.add(ring);
+      this.baseMeshes.push(ring);
+      this.platformMeshes.push(ring);
     });
   }
 
@@ -609,6 +649,21 @@ export class ThreeRenderer {
 
       o.shield.visible = p.shielded;
       if (p.shielded) { o.shield.rotation.y += 0.05; o.shield.rotation.x = Math.sin(Date.now() * 0.003) * 0.2; }
+
+      // Flag indicator on carrier
+      if (p.hasFlag) {
+        if (!o.flagIndicator) {
+          const geo = new THREE.OctahedronGeometry(0.4, 0);
+          const mat = new THREE.MeshStandardMaterial({ color: 0xFFD700, emissive: 0xFFD700, emissiveIntensity: 0.8 });
+          o.flagIndicator = new THREE.Mesh(geo, mat);
+          o.flagIndicator.position.y = 3.2;
+          o.group.add(o.flagIndicator);
+        }
+        o.flagIndicator.visible = true;
+        o.flagIndicator.rotation.y += 0.05;
+      } else if (o.flagIndicator) {
+        o.flagIndicator.visible = false;
+      }
     });
   }
 
@@ -632,6 +687,70 @@ export class ThreeRenderer {
     }
   }
 
+  // -- Generic game entity system (manifest-driven) --
+
+  onGameEntities(entities) {
+    if (!this.manifest?.entities) return;
+    const activeIds = new Set(entities.map(e => e.id));
+
+    // Remove departed entities
+    for (const id in this.gameEntityMeshes) {
+      if (!activeIds.has(id)) {
+        this._disposeMesh(this.gameEntityMeshes[id]);
+        this.platformGroup.remove(this.gameEntityMeshes[id]);
+        delete this.gameEntityMeshes[id];
+      }
+    }
+
+    // Create/update entities
+    const slots = this.manifest?.players?.slots || [];
+    entities.forEach(e => {
+      const def = this.manifest.entities[e.type];
+      if (!def) return;
+
+      if (!this.gameEntityMeshes[e.id]) {
+        // Create — uses SHAPE_GEOMETRIES + manifest definition
+        if (!this.entityGeometryCache[e.type]) {
+          const geoFn = SHAPE_GEOMETRIES[def.shape] || SHAPE_GEOMETRIES.sphere;
+          this.entityGeometryCache[e.type] = geoFn(def.params || {});
+        }
+        const geo = this.entityGeometryCache[e.type];
+        const color = def.useSlotColor ? (slots[e.slot]?.color ?? 0xffffff) : (def.color ?? 0xffffff);
+        const mat = new THREE.MeshStandardMaterial({
+          color, emissive: color,
+          emissiveIntensity: def.emissiveIntensity ?? 0.5,
+          metalness: 0.6, roughness: 0.2,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        if (def.light) {
+          mesh.add(new THREE.PointLight(def.light.color, def.light.intensity, def.light.distance));
+        }
+        mesh.userData.entityType = e.type;
+        this.platformGroup.add(mesh);
+        this.gameEntityMeshes[e.id] = mesh;
+      }
+
+      // Update position
+      const mesh = this.gameEntityMeshes[e.id];
+      mesh.position.set(e.x, def.y ?? 1, e.z);
+    });
+  }
+
+  onGameEffect(effect) {
+    const y = effect.y ?? 1;
+    if (effect.type === 'burst') {
+      this.burstEffect(effect.x, y, effect.z, effect.color ?? 0xffffff, effect.count ?? 20, effect.speed ?? 4, effect.decay ?? 0.02);
+    } else if (effect.type === 'elimination') {
+      this.eliminationEffect(effect.x, y, effect.z, effect.slot ?? 0);
+    }
+  }
+
+  clearGameEntities() {
+    Object.values(this.gameEntityMeshes).forEach(m => { this._disposeMesh(m); this.platformGroup.remove(m); });
+    this.gameEntityMeshes = {};
+    this.entityGeometryCache = {};
+  }
+
   onBackToLobby() {
     Object.values(this.playerMeshes).forEach(o => { this._disposeMesh(o.group); this.platformGroup.remove(o.group); });
     this.playerMeshes = {};
@@ -639,6 +758,7 @@ export class ThreeRenderer {
     this.powerupMeshes = {};
     this.particles.forEach(p => { this._disposeMesh(p.mesh); this.platformGroup.remove(p.mesh); });
     this.particles = [];
+    this.clearGameEntities();
   }
 
   rebuildPlatform(platform) {
@@ -655,6 +775,22 @@ export class ThreeRenderer {
     Object.values(this.powerupMeshes).forEach(pu => {
       pu.mesh.rotation.y += 0.03; pu.mesh.rotation.x += 0.02;
       pu.mesh.position.y = 1.2 + Math.sin(time * 3 + pu.mesh.position.x) * 0.3;
+    });
+
+    // Animate game entities based on manifest 'animate' property
+    for (const id in this.gameEntityMeshes) {
+      const mesh = this.gameEntityMeshes[id];
+      const type = mesh.userData.entityType;
+      const def = this.manifest?.entities?.[type];
+      if (def?.animate?.includes('bob')) mesh.position.y = (def.y ?? 1) + Math.sin(time * 3) * 0.3;
+      if (def?.animate?.includes('rotate')) { mesh.rotation.y += 0.02; mesh.rotation.x += 0.01; }
+    }
+
+    // Pulse base rings
+    this.baseMeshes.forEach(m => {
+      if (m.userData.baseEmissive != null && m.material) {
+        m.material.emissiveIntensity = m.userData.baseEmissive + Math.sin(time * 2) * 0.2;
+      }
     });
 
     for (let i = this.particles.length - 1; i >= 0; i--) {

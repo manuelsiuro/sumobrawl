@@ -33,6 +33,11 @@ export const EVENTS = {
 
   GAME_LIST: 'gameList',
 
+  // Generic game plugin events (Server -> Client)
+  GAME_ENTITIES: 'gameEntities',
+  GAME_EFFECT: 'gameEffect',
+  GAME_STATUS: 'gameStatus',
+
   // Client -> Server
   SELECT_GAME: 'selectGame',
   JOIN: 'join',

@@ -7,6 +7,7 @@ import { networkInterfaces } from 'os';
 import { GameServer } from './core/GameServer.js';
 import * as sumoBrawl from './games/sumo-brawl/index.js';
 import * as coinRush from './games/coin-rush/index.js';
+import * as captureTheFlag from './games/capture-the-flag/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -37,6 +38,7 @@ const gameServer = new GameServer(io, {}, {
 
 gameServer.registerGame('sumo-brawl', sumoBrawl);
 gameServer.registerGame('coin-rush', coinRush);
+gameServer.registerGame('capture-the-flag', captureTheFlag);
 gameServer.init();
 
 io.on('connection', socket => gameServer.handleConnection(socket));

@@ -121,6 +121,14 @@ export class GameClient {
       this.ui.onBackToLobby();
       this.renderer.onBackToLobby();
     });
+
+    // Generic game plugin events
+    s.on('gameEntities', entities => this.renderer.onGameEntities(entities));
+    s.on('gameEffect', effect => {
+      this.renderer.onGameEffect(effect);
+      if (effect.sound) this.audio.play(effect.sound);
+    });
+    s.on('gameStatus', data => this.ui.onGameStatus(data));
   }
 
   selectGame(id) { this.socket.emit('selectGame', id); }
@@ -132,6 +140,7 @@ export class GameClient {
   sendJoystick(data) { this.socket.emit('joystick', data); }
   dash() {
     this.socket.emit('dash');
-    this.audio.play('dash');
+    const soundName = this.manifest?.input?.actionType === 'shoot' ? 'shoot' : 'dash';
+    this.audio.play(soundName);
   }
 }

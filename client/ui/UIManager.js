@@ -132,7 +132,10 @@ export class UIManager {
     document.getElementById('hud').classList.add('active');
     document.getElementById('game-over').classList.remove('active');
     const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent) || ('ontouchstart' in window && window.innerWidth < 1024);
-    document.getElementById('controls-hint').classList.toggle('active', !isMobile);
+    const hint = document.getElementById('controls-hint');
+    hint.classList.toggle('active', !isMobile);
+    const actionLabel = this.manifest?.input?.actionLabel || 'Dash';
+    hint.innerHTML = `<span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> Move &nbsp;|&nbsp; <span class="key">SPACE</span> ${actionLabel}`;
   }
 
   onStateUpdate(players) {
@@ -170,7 +173,20 @@ export class UIManager {
     el.classList.add('active');
   }
 
+  onGameStatus(data) {
+    let el = document.getElementById('game-status');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'game-status';
+      el.className = 'game-status';
+      document.getElementById('hud')?.parentElement?.appendChild(el);
+    }
+    el.textContent = data.text;
+    if (data.style) el.className = `game-status ${data.style}`;
+  }
+
   onBackToLobby() {
+    document.getElementById('game-status')?.remove();
     document.getElementById('lobby-screen').classList.remove('hidden');
     document.getElementById('hud').classList.remove('active');
     document.getElementById('game-over').classList.remove('active');
