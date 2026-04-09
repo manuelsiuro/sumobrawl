@@ -6,6 +6,7 @@ import { dirname, join } from 'path';
 import { networkInterfaces } from 'os';
 import { GameServer } from './core/GameServer.js';
 import * as sumoBrawl from './games/sumo-brawl/index.js';
+import * as coinRush from './games/coin-rush/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -32,12 +33,16 @@ const gameServer = new GameServer(io, {}, {
   ...sumoBrawl,
   localIP: LOCAL_IP,
   port: PORT
-}).init();
+});
+
+gameServer.registerGame('sumo-brawl', sumoBrawl);
+gameServer.registerGame('coin-rush', coinRush);
+gameServer.init();
 
 io.on('connection', socket => gameServer.handleConnection(socket));
 
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`Sumo Brawl running`);
+  console.log(`Game server running`);
   console.log(`Local:  http://localhost:${PORT}`);
   console.log(`Network: http://${LOCAL_IP}:${PORT}`);
 });

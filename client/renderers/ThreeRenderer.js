@@ -1,5 +1,26 @@
 // Three.js is loaded via CDN as global `THREE`
 
+// Color palette derived from a single base color
+function palette(baseHex) {
+  const c = new THREE.Color(baseHex);
+  const hsl = {}; c.getHSL(hsl);
+  const h = hsl.h, s = hsl.s, l = hsl.l;
+  return {
+    base: c.clone(),
+    dark: new THREE.Color().setHSL(h, s, Math.max(l - 0.15, 0.05)),
+    darker: new THREE.Color().setHSL(h, s, Math.max(l - 0.25, 0.03)),
+    light: new THREE.Color().setHSL(h, Math.min(s + 0.1, 1), Math.min(l + 0.15, 0.9)),
+    bright: new THREE.Color().setHSL(h, 1, 0.6),
+    accent: new THREE.Color().setHSL((h + 0.08) % 1, 1, 0.55),
+    accent2: new THREE.Color().setHSL((h + 0.55) % 1, 0.9, 0.55),
+    warm: new THREE.Color().setHSL((h + 0.95) % 1, 0.8, 0.55),
+    edge: new THREE.Color().setHSL(h, Math.min(s + 0.2, 1), Math.min(l + 0.25, 0.85)),
+    danger: new THREE.Color().setHSL(0, 0.9, 0.5),
+    center: new THREE.Color().setHSL((h + 0.15) % 1, 0.9, 0.6),
+    glow: new THREE.Color().setHSL(h, 1, 0.7),
+  };
+}
+
 const SHAPE_GEOMETRIES = {
   sphere: (p) => new THREE.SphereGeometry(p.radius || 1, p.segments || 32, p.segments || 32),
   box: (p) => new THREE.BoxGeometry(p.size || 1.6, p.size || 1.6, p.size || 1.6),
@@ -25,11 +46,14 @@ export class ThreeRenderer {
 
     this.platformGroup = new THREE.Group();
     this.scene.add(this.platformGroup);
+    this.envGroup = new THREE.Group();
+    this.scene.add(this.envGroup);
 
     this.playerMeshes = {};
     this.powerupMeshes = {};
     this.particles = [];
     this.platformMeshes = [];
+    this._floatingCrystals = [];
     this.dangerRing = null;
     this.centerCircle = null;
     this.star = null;
@@ -38,11 +62,33 @@ export class ThreeRenderer {
     this._updateCallback = null;
     this.localPlayerId = null;
     this.manifest = null;
+    this._camHeight = 22;
+    this._camOffsetZ = 16;
+    this._particleSphereGeo = new THREE.SphereGeometry(0.15, 8, 8);
+    this._particleBoxGeo = new THREE.BoxGeometry(0.3, 0.3, 0.3);
   }
 
   setLocalPlayerId(id) { this.localPlayerId = id; }
 
-  setManifest(manifest) { this.manifest = manifest; }
+  setManifest(manifest) {
+    const isSwitch = this.manifest && this.manifest?.meta?.id !== manifest?.meta?.id;
+    this.manifest = manifest;
+    if (isSwitch) {
+      this._rebuildEnvironment();
+      this._setupDefaultPlatform();
+    }
+  }
+
+  _rebuildEnvironment() {
+    while (this.envGroup.children.length > 0) {
+      const c = this.envGroup.children[0];
+      this._disposeMesh(c);
+      this.envGroup.remove(c);
+    }
+    this._floatingCrystals = [];
+    if (this.scene.background?.dispose) this.scene.background.dispose();
+    this._setupEnvironment();
+  }
 
   init() {
     document.getElementById('game-canvas')?.parentElement?.insertBefore(this.renderer.domElement, document.getElementById('game-canvas'));
@@ -126,13 +172,14 @@ export class ThreeRenderer {
       const lm = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 16),
         new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.5 }));
       lm.position.set(Math.cos(a) * r, 6 + Math.random() * 4, Math.sin(a) * r);
-      this.scene.add(lm);
+      this.envGroup.add(lm);
       const pl = new THREE.PointLight(c, 0.8, 18);
       pl.position.copy(lm.position);
-      this.scene.add(pl);
+      this.envGroup.add(pl);
     }
 
     const fGeo = new THREE.OctahedronGeometry(0.4, 0);
+    this._floatingCrystals = [];
     for (let i = 0; i < 20; i++) {
       const a = Math.random() * Math.PI * 2, d = 26 + Math.random() * 15;
       const fc = orbColors[Math.floor(Math.random() * orbColors.length)];
@@ -141,7 +188,8 @@ export class ThreeRenderer {
       }));
       m.position.set(Math.cos(a) * d, 5 + Math.random() * 15, Math.sin(a) * d);
       m.userData = { baseY: m.position.y, speed: 0.5 + Math.random(), angle: Math.random() * Math.PI * 2 };
-      this.scene.add(m);
+      this.envGroup.add(m);
+      this._floatingCrystals.push(m);
     }
   }
 
@@ -169,29 +217,60 @@ export class ThreeRenderer {
 
   buildPlatform(platform) {
     this.clearPlatform();
+    const arenaSize = platform.radius || platform.size / 2 || 18;
+    this._camHeight = Math.max(22, arenaSize * 1.1);
+    this._camOffsetZ = Math.max(16, arenaSize * 0.7);
     const s = platform.shape;
     if (s === 'circle') this._buildCircle(platform);
     else if (s === 'square') this._buildSquare(platform);
     else if (s === 'cross') this._buildCross(platform);
     else if (s === 'diamond') this._buildDiamond(platform);
     else if (s === 'hexagon') this._buildHexagon(platform);
+    if (platform.obstacles) this._buildObstacles(platform.obstacles);
+  }
+
+  _buildObstacles(obstacles) {
+    obstacles.forEach(obs => {
+      const color = new THREE.Color(obs.color || 0x44aa44);
+      const geo = new THREE.BoxGeometry(obs.w, 2.5, obs.d);
+      const mat = new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.15,
+        metalness: 0.4, roughness: 0.5,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(obs.x, 1.25, obs.z);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.platformGroup.add(mesh);
+      this.platformMeshes.push(mesh);
+      // Top edge glow
+      const edgeGeo = new THREE.BoxGeometry(obs.w + 0.1, 0.15, obs.d + 0.1);
+      const edgeMat = new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.6,
+        metalness: 0.8, roughness: 0.2,
+      });
+      const edge = new THREE.Mesh(edgeGeo, edgeMat);
+      edge.position.set(obs.x, 2.55, obs.z);
+      this.platformGroup.add(edge);
+      this.platformMeshes.push(edge);
+    });
   }
 
   _buildCircle(p) {
     const r = p.radius;
+    const pal = palette(p.color || 0x6644cc);
     const tex = this._makeCanvasTexture((cx, sz) => {
       const g = cx.createRadialGradient(sz/2, sz/2, 0, sz/2, sz/2, sz/2);
-      g.addColorStop(0, '#6644cc'); g.addColorStop(0.5, '#4422aa'); g.addColorStop(1, '#331199');
+      g.addColorStop(0, '#' + pal.base.getHexString()); g.addColorStop(0.5, '#' + pal.dark.getHexString()); g.addColorStop(1, '#' + pal.darker.getHexString());
       cx.fillStyle = g; cx.fillRect(0, 0, sz, sz);
       cx.strokeStyle = 'rgba(255,255,255,0.08)'; cx.lineWidth = 2;
       for (let i = 0; i < 36; i++) { const a = (i/36)*Math.PI*2; cx.beginPath(); cx.moveTo(sz/2,sz/2); cx.lineTo(sz/2+Math.cos(a)*sz/2, sz/2+Math.sin(a)*sz/2); cx.stroke(); }
     });
     const plat = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 64),
-      new THREE.MeshStandardMaterial({ map: tex, color: 0x6644cc, metalness: 0.1, roughness: 0.7 }));
+      new THREE.MeshStandardMaterial({ map: tex, color: pal.base, metalness: 0.1, roughness: 0.7 }));
     plat.position.y = -0.5; plat.receiveShadow = true;
     this.platformGroup.add(plat); this.platformMeshes.push(plat);
 
-    [0xff4466, 0xffaa44, 0x44ff66, 0x44aaff, 0xaa44ff, 0xff44aa].forEach((c) => {
+    [pal.accent, pal.accent2, pal.warm, pal.light, pal.bright, pal.edge].forEach((c) => {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(r - 0.3, 0.2, 8, 64),
         new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.4, metalness: 0.7, roughness: 0.3 }));
       ring.rotation.x = -Math.PI/2; ring.position.y = 0.01;
@@ -199,12 +278,12 @@ export class ThreeRenderer {
     });
 
     this.dangerRing = new THREE.Mesh(new THREE.TorusGeometry(r - 0.3, 0.3, 16, 64),
-      new THREE.MeshStandardMaterial({ color: 0xff2244, emissive: 0xff1133, emissiveIntensity: 0.6, metalness: 0.5, roughness: 0.3, transparent: true, opacity: 0.8 }));
+      new THREE.MeshStandardMaterial({ color: pal.danger, emissive: pal.danger, emissiveIntensity: 0.6, metalness: 0.5, roughness: 0.3, transparent: true, opacity: 0.8 }));
     this.dangerRing.rotation.x = -Math.PI/2; this.dangerRing.position.y = 0.01;
     this.platformGroup.add(this.dangerRing); this.platformMeshes.push(this.dangerRing);
 
     this.centerCircle = new THREE.Mesh(new THREE.CircleGeometry(3, 32),
-      new THREE.MeshStandardMaterial({ color: 0xffdd44, emissive: 0xffaa00, emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.3, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: pal.center, emissive: pal.center, emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.3, side: THREE.DoubleSide }));
     this.centerCircle.rotation.x = -Math.PI/2; this.centerCircle.position.y = 0.01;
     this.platformGroup.add(this.centerCircle); this.platformMeshes.push(this.centerCircle);
 
@@ -212,29 +291,28 @@ export class ThreeRenderer {
     for (let i = 0; i < 10; i++) { const a = (i/10)*Math.PI*2-Math.PI/2, rr = i%2===0?2:0.8; i===0?ss.moveTo(Math.cos(a)*rr,Math.sin(a)*rr):ss.lineTo(Math.cos(a)*rr,Math.sin(a)*rr); }
     ss.closePath();
     this.star = new THREE.Mesh(new THREE.ShapeGeometry(ss),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffdd44, emissiveIntensity: 0.5, metalness: 0.8, roughness: 0.2, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: pal.center, emissiveIntensity: 0.5, metalness: 0.8, roughness: 0.2, side: THREE.DoubleSide }));
     this.star.rotation.x = -Math.PI/2; this.star.position.y = 0.02;
     this.platformGroup.add(this.star); this.platformMeshes.push(this.star);
   }
 
   _buildSquare(p) {
     const sz = p.size, half = sz / 2;
+    const pal = palette(p.color || 0xccaa44);
     const tex = this._makeCanvasTexture((cx, s) => {
       const t = 64;
       for (let x = 0; x < s; x += t) for (let y = 0; y < s; y += t) {
-        cx.fillStyle = ((x/t + y/t) % 2 === 0) ? '#ccaa44' : '#aa8833';
+        cx.fillStyle = ((x/t + y/t) % 2 === 0) ? '#' + pal.base.getHexString() : '#' + pal.dark.getHexString();
         cx.fillRect(x, y, t, t);
       }
-      cx.strokeStyle = '#ffdd66'; cx.lineWidth = 4; cx.strokeRect(10, 10, s-20, s-20);
-      cx.fillStyle = '#ffdd44'; cx.font = 'bold 80px serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-      cx.fillText('\u2694', s/2, s/2);
+      cx.strokeStyle = '#' + pal.light.getHexString(); cx.lineWidth = 4; cx.strokeRect(10, 10, s-20, s-20);
     });
     const plat = new THREE.Mesh(new THREE.BoxGeometry(sz, 1, sz),
-      new THREE.MeshStandardMaterial({ map: tex, color: 0xccaa44, metalness: 0.2, roughness: 0.6 }));
+      new THREE.MeshStandardMaterial({ map: tex, color: pal.base, metalness: 0.2, roughness: 0.6 }));
     plat.position.y = -0.5; plat.receiveShadow = true;
     this.platformGroup.add(plat); this.platformMeshes.push(plat);
 
-    const eMat = new THREE.MeshStandardMaterial({ color: 0xffdd44, emissive: 0xffaa00, emissiveIntensity: 0.5, metalness: 0.7, roughness: 0.3 });
+    const eMat = new THREE.MeshStandardMaterial({ color: pal.light, emissive: pal.edge, emissiveIntensity: 0.5, metalness: 0.7, roughness: 0.3 });
     [[-half,0],[half,0]].forEach(([x,z]) => {
       const e = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.6, sz), eMat);
       e.position.set(x, 0.01, z); this.platformGroup.add(e); this.platformMeshes.push(e);
@@ -245,7 +323,7 @@ export class ThreeRenderer {
     });
 
     const cGeo = new THREE.SphereGeometry(0.5, 16, 16);
-    const cMat = new THREE.MeshStandardMaterial({ color: 0xff6644, emissive: 0xff4422, emissiveIntensity: 0.8 });
+    const cMat = new THREE.MeshStandardMaterial({ color: pal.accent, emissive: pal.accent, emissiveIntensity: 0.8 });
     [[-half,-half],[-half,half],[half,-half],[half,half]].forEach(([x,z]) => {
       const c = new THREE.Mesh(cGeo, cMat); c.position.set(x, 0.3, z);
       this.platformGroup.add(c); this.platformMeshes.push(c);
@@ -254,13 +332,14 @@ export class ThreeRenderer {
 
   _buildCross(p) {
     const al = p.armLength, aw = p.armWidth;
+    const pal = palette(p.color || 0x2a4a6a);
     const tex = this._makeCanvasTexture((cx, sz) => {
-      cx.fillStyle = '#1a2a3a'; cx.fillRect(0, 0, sz, sz);
+      cx.fillStyle = '#' + pal.darker.getHexString(); cx.fillRect(0, 0, sz, sz);
       const sc = sz / (al * 2.5);
       cx.save(); cx.translate(sz/2, sz/2); cx.scale(sc, sc);
-      cx.fillStyle = '#2a4a6a';
+      cx.fillStyle = '#' + pal.base.getHexString();
       cx.fillRect(-aw/2, -al/2, aw, al); cx.fillRect(-al/2, -aw/2, al, aw);
-      cx.strokeStyle = '#00ffcc'; cx.lineWidth = 0.3;
+      cx.strokeStyle = '#' + pal.glow.getHexString(); cx.lineWidth = 0.3;
       cx.strokeRect(-aw/2, -al/2, aw, al); cx.strokeRect(-al/2, -aw/2, al, aw);
       cx.restore();
     });
@@ -268,17 +347,17 @@ export class ThreeRenderer {
       new THREE.Shape([[-aw/2,-al/2],[aw/2,-al/2],[aw/2,-aw/2],[al/2,-aw/2],[al/2,aw/2],[aw/2,aw/2],[aw/2,al/2],[-aw/2,al/2],[-aw/2,aw/2],[-al/2,aw/2],[-al/2,-aw/2],[-aw/2,-aw/2]]
         .map(([x,z]) => new THREE.Vector2(x, z))),
       { depth: 1, bevelEnabled: false }
-    ), new THREE.MeshStandardMaterial({ map: tex, color: 0x2a4a6a, metalness: 0.3, roughness: 0.5 }));
+    ), new THREE.MeshStandardMaterial({ map: tex, color: pal.base, metalness: 0.3, roughness: 0.5 }));
     plat.rotation.x = -Math.PI/2; plat.position.y = -0.5; plat.receiveShadow = true;
     this.platformGroup.add(plat); this.platformMeshes.push(plat);
 
-    const nMat = new THREE.MeshStandardMaterial({ color: 0x00ffcc, emissive: 0x00ffcc, emissiveIntensity: 0.8, metalness: 0.5, roughness: 0.3 });
+    const nMat = new THREE.MeshStandardMaterial({ color: pal.glow, emissive: pal.glow, emissiveIntensity: 0.8, metalness: 0.5, roughness: 0.3 });
     [{x:0,z:-al/2,w:aw,d:0.2},{x:0,z:al/2,w:aw,d:0.2},{x:-al/2,z:0,w:0.2,d:aw},{x:al/2,z:0,w:0.2,d:aw}].forEach(e => {
       const edge = new THREE.Mesh(new THREE.BoxGeometry(e.w, 0.5, e.d), nMat);
       edge.position.set(e.x, 0.01, e.z); this.platformGroup.add(edge); this.platformMeshes.push(edge);
     });
 
-    const tMat = new THREE.MeshStandardMaterial({ color: 0xff00ff, emissive: 0xff00ff, emissiveIntensity: 1.0 });
+    const tMat = new THREE.MeshStandardMaterial({ color: pal.accent2, emissive: pal.accent2, emissiveIntensity: 1.0 });
     [[0,-al/2],[0,al/2],[-al/2,0],[al/2,0]].forEach(([x,z]) => {
       const t = new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 0), tMat);
       t.position.set(x, 0.4, z); this.platformGroup.add(t); this.platformMeshes.push(t);
@@ -287,6 +366,7 @@ export class ThreeRenderer {
 
   _buildDiamond(p) {
     const r = p.radius;
+    const pal = palette(p.color || 0x883355);
     const pts = [[0,-r],[r,0],[0,r],[-r,0]];
     const shape = new THREE.Shape();
     shape.moveTo(pts[0][0], pts[0][1]);
@@ -294,18 +374,18 @@ export class ThreeRenderer {
     shape.closePath();
 
     const tex = this._makeCanvasTexture((cx, sz) => {
-      cx.fillStyle = '#883355'; cx.fillRect(0, 0, sz, sz);
+      cx.fillStyle = '#' + pal.dark.getHexString(); cx.fillRect(0, 0, sz, sz);
       cx.strokeStyle = 'rgba(255,255,255,0.1)'; cx.lineWidth = 2;
       cx.beginPath(); cx.moveTo(sz/2,0); cx.lineTo(sz,sz/2); cx.lineTo(sz/2,sz); cx.lineTo(0,sz/2); cx.closePath(); cx.stroke();
-      cx.fillStyle = 'rgba(255,100,100,0.2)';
+      cx.fillStyle = 'rgba(255,255,255,0.05)';
       cx.beginPath(); cx.moveTo(sz/2,sz*0.25); cx.lineTo(sz*0.75,sz/2); cx.lineTo(sz/2,sz*0.75); cx.lineTo(sz*0.25,sz/2); cx.closePath(); cx.fill();
     });
     const plat = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false }),
-      new THREE.MeshStandardMaterial({ map: tex, color: 0x883355, metalness: 0.2, roughness: 0.5 }));
+      new THREE.MeshStandardMaterial({ map: tex, color: pal.base, metalness: 0.2, roughness: 0.5 }));
     plat.rotation.x = -Math.PI/2; plat.position.y = -0.5; plat.receiveShadow = true;
     this.platformGroup.add(plat); this.platformMeshes.push(plat);
 
-    const eMat = new THREE.MeshStandardMaterial({ color: 0xff4466, emissive: 0xff2244, emissiveIntensity: 0.6, metalness: 0.7, roughness: 0.3 });
+    const eMat = new THREE.MeshStandardMaterial({ color: pal.bright, emissive: pal.accent, emissiveIntensity: 0.6, metalness: 0.7, roughness: 0.3 });
     for (let i = 0; i < 4; i++) {
       const [x1,z1] = pts[i], [x2,z2] = pts[(i+1)%4];
       const len = Math.hypot(x2-x1, z2-z1), mx = (x1+x2)/2, mz = (z1+z2)/2;
@@ -316,36 +396,37 @@ export class ThreeRenderer {
     }
 
     const tGeo = new THREE.OctahedronGeometry(0.4, 0);
-    const tMat = new THREE.MeshStandardMaterial({ color: 0xff6688, emissive: 0xff4466, emissiveIntensity: 0.8 });
+    const tMat = new THREE.MeshStandardMaterial({ color: pal.light, emissive: pal.bright, emissiveIntensity: 0.8 });
     pts.forEach(([x,z]) => {
       const t = new THREE.Mesh(tGeo, tMat); t.position.set(x, 0.4, z); t.scale.y = 1.5;
       this.platformGroup.add(t); this.platformMeshes.push(t);
     });
 
     this.centerCircle = new THREE.Mesh(new THREE.CircleGeometry(2, 4),
-      new THREE.MeshStandardMaterial({ color: 0xff8899, emissive: 0xff4466, emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.3, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: pal.center, emissive: pal.bright, emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.3, side: THREE.DoubleSide }));
     this.centerCircle.rotation.x = -Math.PI/2; this.centerCircle.position.y = 0.01;
     this.platformGroup.add(this.centerCircle); this.platformMeshes.push(this.centerCircle);
   }
 
   _buildHexagon(p) {
     const r = p.radius;
+    const pal = palette(p.color || 0x44aacc);
     const tex = this._makeCanvasTexture((cx, sz) => {
-      cx.fillStyle = '#3388aa'; cx.fillRect(0, 0, sz, sz);
+      cx.fillStyle = '#' + pal.base.getHexString(); cx.fillRect(0, 0, sz, sz);
       cx.strokeStyle = 'rgba(255,255,255,0.15)'; cx.lineWidth = 2;
       for (let i = 0; i < 6; i++) {
         const a = (i/6)*Math.PI*2 - Math.PI/6;
         cx.beginPath(); cx.moveTo(sz/2, sz/2); cx.lineTo(sz/2+Math.cos(a)*sz/2, sz/2+Math.sin(a)*sz/2); cx.stroke();
       }
-      cx.fillStyle = 'rgba(150,220,255,0.3)';
+      cx.fillStyle = 'rgba(255,255,255,0.1)';
       cx.beginPath(); cx.arc(sz/2, sz/2, sz*0.15, 0, Math.PI*2); cx.fill();
     });
     const plat = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 6),
-      new THREE.MeshStandardMaterial({ map: tex, color: 0x44aacc, metalness: 0.2, roughness: 0.5 }));
+      new THREE.MeshStandardMaterial({ map: tex, color: pal.base, metalness: 0.2, roughness: 0.5 }));
     plat.position.y = -0.5; plat.receiveShadow = true;
     this.platformGroup.add(plat); this.platformMeshes.push(plat);
 
-    const eMat = new THREE.MeshStandardMaterial({ color: 0x88ddff, emissive: 0x44aaff, emissiveIntensity: 0.6, metalness: 0.8, roughness: 0.2 });
+    const eMat = new THREE.MeshStandardMaterial({ color: pal.light, emissive: pal.edge, emissiveIntensity: 0.6, metalness: 0.8, roughness: 0.2 });
     for (let i = 0; i < 6; i++) {
       const a1 = (i/6)*Math.PI*2 - Math.PI/6, a2 = ((i+1)/6)*Math.PI*2 - Math.PI/6;
       const x1 = Math.cos(a1)*r, z1 = Math.sin(a1)*r, x2 = Math.cos(a2)*r, z2 = Math.sin(a2)*r;
@@ -356,7 +437,7 @@ export class ThreeRenderer {
     }
 
     const cGeo = new THREE.OctahedronGeometry(0.4, 0);
-    const cMat = new THREE.MeshStandardMaterial({ color: 0xaaddff, emissive: 0x66bbff, emissiveIntensity: 0.7, transparent: true, opacity: 0.8 });
+    const cMat = new THREE.MeshStandardMaterial({ color: pal.glow, emissive: pal.bright, emissiveIntensity: 0.7, transparent: true, opacity: 0.8 });
     for (let i = 0; i < 6; i++) {
       const a = (i/6)*Math.PI*2 - Math.PI/6;
       const c = new THREE.Mesh(cGeo, cMat); c.position.set(Math.cos(a)*r, 0.4, Math.sin(a)*r); c.scale.y = 1.5;
@@ -364,7 +445,7 @@ export class ThreeRenderer {
     }
 
     this.centerCircle = new THREE.Mesh(new THREE.CircleGeometry(2.5, 6),
-      new THREE.MeshStandardMaterial({ color: 0xaaddff, emissive: 0x66bbff, emissiveIntensity: 0.5, metalness: 0.6, roughness: 0.3, side: THREE.DoubleSide }));
+      new THREE.MeshStandardMaterial({ color: pal.glow, emissive: pal.bright, emissiveIntensity: 0.5, metalness: 0.6, roughness: 0.3, side: THREE.DoubleSide }));
     this.centerCircle.rotation.x = -Math.PI/2; this.centerCircle.position.y = 0.01;
     this.platformGroup.add(this.centerCircle); this.platformMeshes.push(this.centerCircle);
   }
@@ -436,7 +517,7 @@ export class ThreeRenderer {
 
     g.position.set(p.x, p.alive ? 0 : -10, p.z);
     this.platformGroup.add(g);
-    this.playerMeshes[p.id] = { group: g, body, eyes: eg, shield, style: p.style };
+    this.playerMeshes[p.id] = { group: g, body, eyes: eg, shield, style: p.style, slot: p.slot };
   }
 
   // -- Powerup models (manifest-driven) --
@@ -460,7 +541,7 @@ export class ThreeRenderer {
 
   burstEffect(x, y, z, color, count = 20, speed = 4, decay = 0.02) {
     for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8),
+      const m = new THREE.Mesh(this._particleSphereGeo,
         new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }));
       m.position.set(x, y, z); this.platformGroup.add(m);
       const a = Math.random() * Math.PI * 2;
@@ -472,7 +553,7 @@ export class ThreeRenderer {
     const slot = this._getSlot(slotIndex);
     const color = slot.color ?? 0xff6b6b;
     for (let i = 0; i < 40; i++) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3),
+      const m = new THREE.Mesh(this._particleBoxGeo,
         new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }));
       m.position.set(x, y+1, z); this.platformGroup.add(m);
       const a = Math.random()*Math.PI*2, s = 3+Math.random()*6;
@@ -547,9 +628,7 @@ export class ThreeRenderer {
     if (this.playerMeshes[data.playerId]) {
       const o = this.playerMeshes[data.playerId];
       const p = o.group.position;
-      // Find slot index from the player mesh — look up from current state
-      const slotIndex = Object.values(this.playerMeshes).findIndex(v => v === o);
-      this.eliminationEffect(p.x, p.y, p.z, slotIndex);
+      this.eliminationEffect(p.x, p.y, p.z, o.slot);
     }
   }
 
@@ -597,8 +676,8 @@ export class ThreeRenderer {
       if (myMesh) {
         const player = myMesh.group;
         this.camera.position.x += (player.position.x - this.camera.position.x) * 0.06;
-        this.camera.position.z += (player.position.z + 16 - this.camera.position.z) * 0.06;
-        this.camera.position.y += (22 - this.camera.position.y) * 0.06;
+        this.camera.position.z += (player.position.z + this._camOffsetZ - this.camera.position.z) * 0.06;
+        this.camera.position.y += (this._camHeight - this.camera.position.y) * 0.06;
         this.camera.lookAt(player.position.x, 0, player.position.z);
       }
     }
@@ -607,11 +686,9 @@ export class ThreeRenderer {
     if (this.star) this.star.rotation.z = time * 0.5;
     if (this.centerCircle?.material) this.centerCircle.material.emissiveIntensity = 0.3 + Math.sin(time * 2) * 0.2;
 
-    this.scene.children.forEach(c => {
-      if (c.userData?.baseY !== undefined) {
-        c.position.y = c.userData.baseY + Math.sin(time * c.userData.speed + c.userData.angle) * 1.5;
-        c.rotation.x += 0.01; c.rotation.y += 0.015;
-      }
+    this._floatingCrystals.forEach(c => {
+      c.position.y = c.userData.baseY + Math.sin(time * c.userData.speed + c.userData.angle) * 1.5;
+      c.rotation.x += 0.01; c.rotation.y += 0.015;
     });
 
     this.renderer.render(this.scene, this.camera);

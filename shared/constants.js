@@ -29,8 +29,12 @@ export const EVENTS = {
   ROUND_END: 'roundEnd',
   MATCH_END: 'matchEnd',
   BACK_TO_LOBBY: 'backToLobby',
+  PLAY_SOUND: 'playSound',
+
+  GAME_LIST: 'gameList',
 
   // Client -> Server
+  SELECT_GAME: 'selectGame',
   JOIN: 'join',
   SELECT_PLATFORM: 'selectPlatform',
   SELECT_STYLE: 'selectStyle',

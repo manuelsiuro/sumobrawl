@@ -38,6 +38,17 @@
 .btn-start { background: linear-gradient(135deg, #ff6b6b, #ee5a24); color: white; }
 .btn-start:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(255, 107, 107, 0.4); }
 .btn-start:disabled { background: #333; color: #666; cursor: not-allowed; transform: none; box-shadow: none; }
+.game-section { margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.game-section h3 { color: #a0a0c0; font-size: 14px; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 2px; text-align: center; }
+.game-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.game-option {
+  background: rgba(255, 255, 255, 0.05); border: 2px solid rgba(255, 255, 255, 0.15);
+  border-radius: 12px; padding: 14px 10px; text-align: center; cursor: pointer; transition: all 0.2s;
+}
+.game-option:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.3); }
+.game-option.selected { border-color: #48dbfb; background: rgba(72, 219, 251, 0.15); box-shadow: 0 0 15px rgba(72, 219, 251, 0.2); }
+.game-option .game-title { font-size: 14px; font-weight: 800; color: #ffffff; margin-bottom: 4px; }
+.game-option .game-desc { font-size: 10px; color: #888; }
 .platform-section { margin-top: 20px; padding-top: 20px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .platform-section h3 { color: #a0a0c0; font-size: 14px; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 2px; text-align: center; }
 .platform-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 5px; }

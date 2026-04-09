@@ -10,6 +10,7 @@ export class UIManager {
     this.manifest = manifest;
     const title = document.querySelector('.title');
     if (title && manifest.meta?.title) title.textContent = manifest.meta.title;
+    if (manifest.meta?.title) document.title = manifest.meta.title;
     const subtitle = document.querySelector('.subtitle');
     if (subtitle && manifest.meta?.description) subtitle.textContent = manifest.meta.description;
   }
@@ -50,6 +51,26 @@ export class UIManager {
 
   onServerInfo(data) {
     this._generateQRCode(data.localIP);
+  }
+
+  onGameList(games) {
+    const section = document.getElementById('game-section');
+    const grid = document.getElementById('game-grid');
+    if (!section || !grid || games.length <= 1) return;
+    section.style.display = 'block';
+    grid.innerHTML = games.map(g => `
+      <div class="game-option ${g.active ? 'selected' : ''}" data-id="${g.id}">
+        <div class="game-title">${g.title}</div>
+        <div class="game-desc">${g.description}</div>
+      </div>
+    `).join('');
+    grid.querySelectorAll('.game-option').forEach(el => {
+      el.addEventListener('click', () => {
+        grid.querySelectorAll('.game-option').forEach(e => e.classList.remove('selected'));
+        el.classList.add('selected');
+        if (this.client) this.client.selectGame(el.dataset.id);
+      });
+    });
   }
 
   onPlatformList(platforms) {
@@ -129,7 +150,8 @@ export class UIManager {
     const winScore = this.manifest?.scoring?.winningScore || 5;
     rt.innerHTML = data.players.sort((a, b) => b.score - a.score || b.pushes - a.pushes).map((p, i) => {
       const c = this._getSlotColor(p.slot);
-      return `<div class="result-row"><span style="color:${c}">${i + 1}. ${p.name}</span><span>Score: ${p.score}/${winScore} | Pushes: ${p.pushes}</span></div>`;
+      const detail = p.resultText || `Score: ${p.score}/${winScore} | Pushes: ${p.pushes}`;
+      return `<div class="result-row"><span style="color:${c}">${i + 1}. ${p.name}</span><span>${detail}</span></div>`;
     }).join('');
     el.classList.add('active');
   }
@@ -142,7 +164,8 @@ export class UIManager {
     wt.innerHTML = `<span style="color:${c}">\uD83C\uDFC6 ${data.winner.name} WINS THE MATCH! \uD83C\uDFC6</span>`;
     rt.innerHTML = data.players.sort((a, b) => b.score - a.score || b.pushes - a.pushes).map((p, i) => {
       const pc = this._getSlotColor(p.slot);
-      return `<div class="result-row"><span style="color:${pc}">${i + 1}. ${p.name}</span><span>${i === 0 ? '\uD83C\uDFC6' : '\u2B50'} Score: ${p.score} | Pushes: ${p.pushes}</span></div>`;
+      const detail = p.resultText || `${i === 0 ? '\uD83C\uDFC6' : '\u2B50'} Score: ${p.score} | Pushes: ${p.pushes}`;
+      return `<div class="result-row"><span style="color:${pc}">${i + 1}. ${p.name}</span><span>${detail}</span></div>`;
     }).join('');
     el.classList.add('active');
   }
@@ -183,7 +206,7 @@ export class UIManager {
       }
       return `<div class="player-card" style="${isMe ? 'border-color:' + c + ';box-shadow:0 0 20px ' + c + '40' : ''}">
         <div class="name" style="color:${c}">${name}${isMe ? ' (You)' : ''}</div>
-        <div class="status">${p.alive ? '\uD83D\uDFE2 Alive' : '\uD83D\uDD34 Out'}</div>
+        <div class="status">${p.statusText || (p.alive ? '\uD83D\uDFE2 Alive' : '\uD83D\uDD34 Out')}</div>
         <div class="score-display">${pips}</div>${puHtml}</div>`;
     }).join('');
   }

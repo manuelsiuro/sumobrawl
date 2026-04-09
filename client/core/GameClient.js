@@ -40,9 +40,15 @@ export class GameClient {
       this.audio.setManifest(manifest);
     });
 
+    s.on('playSound', name => this.audio.play(name));
+
     s.on('serverInfo', d => {
       this.serverLocalIP = d.localIP;
       this.ui.onServerInfo(d);
+    });
+
+    s.on('gameList', games => {
+      this.ui.onGameList(games);
     });
 
     s.on('platformList', platforms => {
@@ -117,6 +123,7 @@ export class GameClient {
     });
   }
 
+  selectGame(id) { this.socket.emit('selectGame', id); }
   join() { this.socket.emit('join'); }
   selectPlatform(id) { this.socket.emit('selectPlatform', id); }
   selectStyle(style) { this.socket.emit('selectStyle', style); }

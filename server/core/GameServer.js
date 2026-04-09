@@ -3,6 +3,18 @@ import { STATES, EVENTS, DEFAULT_CONFIG } from '../../shared/constants.js';
 export class GameServer {
   constructor(io, config = {}, gamePlugin = {}) {
     this.io = io;
+    this.runtimeConfig = config;
+    this.games = {};
+    this.defaultSpawn = this.defaultSpawn.bind(this);
+    this._loadPlugin(gamePlugin);
+    this.state = STATES.LOBBY;
+    this.players = {};
+    this.powerups = {};
+    this.selectedPlatform = null;
+    this.timers = {};
+  }
+
+  _loadPlugin(gamePlugin) {
     this.game = gamePlugin;
     this.manifest = gamePlugin.manifest || {};
     const m = this.manifest;
@@ -15,14 +27,41 @@ export class GameServer {
       matchEndDelayMs: m.scoring?.matchEndDelayMs ?? DEFAULT_CONFIG.matchEndDelayMs,
       powerupMaxActive: m.powerups?.maxActive ?? DEFAULT_CONFIG.powerupMaxActive,
       powerupSpawnIntervalMs: m.powerups?.spawnIntervalMs ?? DEFAULT_CONFIG.powerupSpawnIntervalMs,
-      ...config,
+      ...this.runtimeConfig,
     };
-    this.state = STATES.LOBBY;
-    this.players = {};
+  }
+
+  registerGame(id, gamePlugin) {
+    this.games[id] = gamePlugin;
+  }
+
+  switchGame(gameId) {
+    const plugin = this.games[gameId];
+    if (!plugin || this.state !== STATES.LOBBY) return;
+    this._loadPlugin({ ...plugin, localIP: this.game.localIP, port: this.game.port });
+    if (this.game.init) this.game.init(this);
+    this.selectedPlatform = Object.keys(this.manifest.arenas || {})[0];
     this.powerups = {};
-    this.selectedPlatform = null;
-    this.timers = {};
-    this.defaultSpawn = this.defaultSpawn.bind(this);
+    // Notify all clients
+    this.io.emit(EVENTS.GAME_CONFIG, this.manifest);
+    this.io.emit(EVENTS.PLATFORM_LIST, Object.values(this.manifest.arenas || {}));
+    this.io.emit(EVENTS.SELECTED_PLATFORM, this.selectedPlatform);
+    this.io.emit(EVENTS.GAME_LIST, this._getGameList());
+  }
+
+  _getGameList() {
+    return Object.entries(this.games).map(([id, g]) => ({
+      id,
+      title: g.manifest?.meta?.title || id,
+      description: g.manifest?.meta?.description || '',
+      active: this.manifest?.meta?.id === id,
+    }));
+  }
+
+  getPlayerName(slot) {
+    return this.manifest.players?.slots?.[slot]?.name
+      || this.game.playerNames?.[slot]
+      || `Player ${slot}`;
   }
 
   init() {
@@ -98,10 +137,9 @@ export class GameServer {
 
   // -- Serialization --
   serializePlayers() {
-    const slots = this.manifest.players?.slots;
     const serializeFn = this.game.serializePlayer || (p => ({
       id: p.id, slot: p.slot,
-      name: slots?.[p.slot]?.name || this.game.playerNames?.[p.slot] || `Player ${p.slot}`,
+      name: this.getPlayerName(p.slot),
       x: p.x, z: p.z, vx: p.vx, vz: p.vz,
       alive: p.alive, score: p.score, powerup: p.powerup,
       powerupTimer: p.powerupTimer, radius: p.radius, mass: p.mass,
@@ -136,13 +174,10 @@ export class GameServer {
     Object.values(this.players).forEach(p => this.resetPlayer(p));
     this.powerups = {};
 
-    const powerupsEnabled = this.manifest.powerups?.enabled !== false;
-    if (powerupsEnabled) {
-      if (this.game.initPowerups) {
-        this.game.initPowerups(this);
-      } else {
-        this.defaultInitPowerups();
-      }
+    if (this.game.initPowerups) {
+      this.game.initPowerups(this);
+    } else if (this.manifest.powerups?.enabled !== false) {
+      this.defaultInitPowerups();
     }
 
     this.io.emit(EVENTS.GAME_START, {
@@ -153,7 +188,7 @@ export class GameServer {
 
     this.setInterval('gameLoop', () => this.gameTick(), 1000 / this.config.tickRate);
 
-    if (powerupsEnabled) {
+    if (this.manifest.powerups?.enabled !== false) {
       this.setInterval('powerupSpawn', () => {
         if (this.state !== STATES.PLAYING) return;
         const active = Object.values(this.powerups).filter(p => p.active).length;
@@ -195,6 +230,15 @@ export class GameServer {
     this.io.emit(EVENTS.STATE_UPDATE, this.serializePlayers());
   }
 
+  // -- Reset --
+  _resetToLobby() {
+    this.clearTimers();
+    this.powerups = {};
+    this.state = STATES.LOBBY;
+    Object.values(this.players).forEach(p => { p.score = 0; p.pushes = 0; });
+    this.io.emit(EVENTS.BACK_TO_LOBBY);
+  }
+
   // -- Round/Match logic --
   checkRoundEnd() {
     // Allow game to define custom end condition
@@ -219,13 +263,13 @@ export class GameServer {
   }
 
   _handleRoundResult(result) {
-    const slots = this.manifest.players?.slots;
-    const getName = p => slots?.[p.slot]?.name || this.game.playerNames?.[p.slot] || `Player ${p.slot}`;
+    const getName = p => this.getPlayerName(p.slot);
 
     this.io.emit(EVENTS.ROUND_END, {
       players: Object.values(this.players).map(p => ({
         id: p.id, name: getName(p),
-        slot: p.slot, pushes: p.pushes, score: p.score, alive: p.alive
+        slot: p.slot, pushes: p.pushes, score: p.score, alive: p.alive,
+        ...(result.playerExtra?.(p) || {})
       })),
       survivor: result.survivor ? {
         id: result.survivor.id, name: getName(result.survivor), slot: result.survivor.slot
@@ -234,19 +278,21 @@ export class GameServer {
 
     const winner = Object.values(this.players).find(p => p.score >= this.config.winningScore);
     if (winner) {
+      this.state = STATES.MATCH_END;
       this.io.emit(EVENTS.MATCH_END, {
         winner: { id: winner.id, name: getName(winner), slot: winner.slot, score: winner.score },
         players: Object.values(this.players).map(p => ({
-          id: p.id, name: getName(p), slot: p.slot, score: p.score, pushes: p.pushes
+          id: p.id, name: getName(p), slot: p.slot, score: p.score, pushes: p.pushes,
+          ...(result.playerExtra?.(p) || {})
         }))
       });
-      this.setTimeout('matchReset', () => {
-        Object.values(this.players).forEach(p => { p.score = 0; p.pushes = 0; });
-        this.state = STATES.LOBBY;
-        this.io.emit(EVENTS.BACK_TO_LOBBY);
-      }, this.config.matchEndDelayMs);
+      this.setTimeout('matchReset', () => this._resetToLobby(), this.config.matchEndDelayMs);
     } else {
-      this.setTimeout('nextRound', () => this.startCountdown(), this.config.roundEndDelayMs);
+      this.state = STATES.ROUND_END;
+      this.setTimeout('nextRound', () => {
+        if (Object.keys(this.players).length === 0) { this._resetToLobby(); return; }
+        this.startCountdown();
+      }, this.config.roundEndDelayMs);
     }
   }
 
@@ -254,9 +300,11 @@ export class GameServer {
   handleConnection(socket) {
     socket.emit(EVENTS.SERVER_INFO, { localIP: this.game.localIP, port: this.game.port });
     socket.emit(EVENTS.GAME_CONFIG, this.manifest);
+    socket.emit(EVENTS.GAME_LIST, this._getGameList());
     socket.emit(EVENTS.PLATFORM_LIST, Object.values(this.manifest.arenas || this.game.arenas || {}));
     socket.emit(EVENTS.SELECTED_PLATFORM, this.selectedPlatform);
 
+    socket.on(EVENTS.SELECT_GAME, id => this.switchGame(id));
     socket.on(EVENTS.JOIN, () => this.handleJoin(socket));
     socket.on(EVENTS.SELECT_PLATFORM, id => this.handleSelectPlatform(socket, id));
     socket.on(EVENTS.SELECT_STYLE, style => this.handleSelectStyle(socket, style));
@@ -273,8 +321,7 @@ export class GameServer {
     const slot = this.getAvailableSlot();
     if (slot === -1) return socket.emit(EVENTS.ERROR, 'No slots');
     this.createPlayer(socket.id, slot);
-    const slotData = this.manifest.players?.slots?.[slot];
-    socket.emit(EVENTS.JOINED, { slot, name: slotData?.name || this.game.playerNames?.[slot] });
+    socket.emit(EVENTS.JOINED, { slot, name: this.getPlayerName(slot) });
     this.io.emit(EVENTS.PLAYER_LIST, this.serializePlayerList());
     if (Object.keys(this.players).length >= this.config.minPlayers) this.io.emit(EVENTS.CAN_START);
   }
@@ -322,14 +369,24 @@ export class GameServer {
     }
     delete this.players[socket.id];
     this.io.emit(EVENTS.PLAYER_LIST, this.serializePlayerList());
+
+    // If no players remain, force reset to lobby regardless of state
+    if (Object.keys(this.players).length === 0 && this.state !== STATES.LOBBY) {
+      this._resetToLobby();
+      return;
+    }
+
     if (this.state === STATES.PLAYING) this.checkRoundEnd();
+    // Cancel countdown if below minimum players
+    if (this.state === STATES.COUNTDOWN && Object.keys(this.players).length < this.config.minPlayers) {
+      this._resetToLobby();
+    }
   }
 
   serializePlayerList() {
-    const slots = this.manifest.players?.slots;
     return Object.values(this.players).map(p => ({
       id: p.id, slot: p.slot,
-      name: slots?.[p.slot]?.name || this.game.playerNames?.[p.slot],
+      name: this.getPlayerName(p.slot),
       style: p.style
     }));
   }
